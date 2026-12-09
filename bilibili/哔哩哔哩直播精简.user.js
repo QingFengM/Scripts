@@ -4,7 +4,7 @@
 // @homepage        https://github.com/QingFengM/Scripts/
 // @author          清风醉梦
 // @namespace       原作者：G-uang
-// @version         3.2.9
+// @version         3.2.17
 // @match           *://live.bilibili.com/*
 // @icon            https://www.bilibili.com/favicon.ico
 // @grant           GM_addStyle
@@ -560,6 +560,32 @@
     }
     #custom-partition-display:hover {
         color: #FB7299 !important;
+    }
+    /* 标题栏右侧数据 */
+    #custom-header-stats {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 12px !important;
+        margin-right: 16px !important;
+        font-size: 13px !important;
+        line-height: 20px !important;
+        white-space: nowrap !important;
+        flex: 0 0 auto !important;
+        font-variant-numeric: tabular-nums;
+    }
+    #custom-header-stats:empty {
+        display: none !important;
+    }
+    #custom-header-stats .custom-stat {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 4px !important;
+    }
+    #custom-header-stats .viewer-icon {
+        width: 15px !important;
+        height: 15px !important;
+        display: block !important;
+        flex: 0 0 auto !important;
     }
     /* 删除“发起者:”文本标签 */
     .initiator-label.live-skin-normal-a-text {
@@ -1305,6 +1331,215 @@
         } else {
             window.addEventListener('load', start);
         }
+    })();
+
+// ====== 标题栏右侧数据 ======
+// 显示“眼睛图标 + 看过人数”和“观众图标 + 当前房间观众人数”两组数据。
+// 看过人数来自 getInfoByRoom 的 watched_show；房间观众直接读取右侧榜单的“房间观众(N)”标签。
+    (function () {
+        'use strict';
+
+        const STATS_ID = 'custom-header-stats';
+        const INFO_API = 'https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom?room_id=';
+        const REFRESH_MS = 30000;
+
+        // 眼睛：Bootstrap Icons 的 eye-fill（MIT）；观众：people-fill（MIT）。
+        // 都用 currentColor 填充，跟随主播名颜色。
+        const EYE_ICON = '<svg class="viewer-icon" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true" focusable="false">'
+            + '<path d="M10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"/>'
+            + '<path d="M0 8s3-5.5 8-5.5S16 8 16 8s-3 5.5-8 5.5S0 8 0 8zm8 3.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/>'
+            + '</svg>';
+        const PEOPLE_ICON = '<svg class="viewer-icon" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true" focusable="false">'
+            + '<path d="M7 14s-1 0-1-1 1-4 5-4 5 3 5 4-1 1-1 1H7Zm4-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/>'
+            + '<path d="M5.216 14A2.238 2.238 0 0 1 5 13c0-1.355.68-2.75 1.936-3.72A6.325 6.325 0 0 0 5 9c-4 0-5 3-5 4s1 1 1 1h4.216ZM4.5 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/>'
+            + '</svg>';
+
+        let box = null;
+        let watchedEl = null;
+        let watchedCountEl = null;
+        let viewersEl = null;
+        let viewersCountEl = null;
+        let roomId = '';
+        let live = null;        // true：开播；false：未开播；null：还没取到
+        let infoLoaded = false; // 接口是否已返回并应用
+        let revealed = false;   // 是否已放行首次显示（等两组数据一起出现）
+        let hostSeenAt = 0;     // 标题栏首次出现的时刻
+        let lastFetch = 0;
+        let fetching = false;
+        let nameColor = '';     // 跟随左侧主播用户名的颜色
+        let watchedCount = '';  // “6.4万”
+        let watchedTitle = '';  // “6.4万人看过”
+        let viewersCount = '';  // “867” / “1万+”
+
+        function currentRoomId() {
+            const m = location.pathname.match(/(?:blanc\/)?(\d{3,})/);
+            return m ? m[1] : '';
+        }
+
+        function readViewers() {
+            const items = document.querySelectorAll('.rank-list-ctnr .tab-item');
+            for (const el of items) {
+                // 人数过万时 B 站会显示成 “房间观众(1万+)”，这里只取括号里的数字
+                const m = (el.textContent || '').match(/房间观众\s*[（(]\s*([\d.,]+\s*万?\s*[+＋]?)\s*[）)]/);
+                if (m) return m[1].replace(/\s+/g, '');
+            }
+            return '';
+        }
+
+        // 颜色跟随左侧主播用户名（不同直播间皮肤会改用户名颜色，如深色封面下是白色）
+        function syncNameColor() {
+            if (!box) return;
+            const nameEl = document.querySelector('.live-profile .anchor-username')
+                || document.querySelector('.closedown-profile .initiator .initiator-name')
+                || document.querySelector('.anchor-username')
+                || document.querySelector('.initiator .initiator-name');
+            if (!nameEl) return;
+            // 悬停主播名会变粉色，缓存未悬停时的颜色，避免右侧数据跟着闪一下
+            const color = getComputedStyle(nameEl).color;
+            if (!nameEl.matches(':hover')) nameColor = color;
+            else if (!nameColor) nameColor = color;
+            if (nameColor && box.style.color !== nameColor) box.style.color = nameColor;
+        }
+
+        function buildStats() {
+            watchedEl = document.createElement('span');
+            watchedEl.className = 'custom-stat';
+            watchedEl.dataset.stat = 'watched';
+            watchedEl.innerHTML = EYE_ICON;
+            watchedCountEl = document.createElement('span');
+            watchedCountEl.className = 'viewer-count';
+            watchedEl.appendChild(watchedCountEl);
+
+            viewersEl = document.createElement('span');
+            viewersEl.className = 'custom-stat';
+            viewersEl.dataset.stat = 'viewers';
+            viewersEl.title = '房间观众';
+            viewersEl.innerHTML = PEOPLE_ICON;
+            viewersCountEl = document.createElement('span');
+            viewersCountEl.className = 'viewer-count';
+            viewersEl.appendChild(viewersCountEl);
+        }
+
+        function render() {
+            if (!box) return;
+            if (!watchedEl) buildStats();
+
+            if (watchedCount) {
+                if (watchedCountEl.textContent !== watchedCount) watchedCountEl.textContent = watchedCount;
+                const title = watchedTitle || (watchedCount + '人看过');
+                if (watchedEl.title !== title) watchedEl.title = title;
+            }
+            if (viewersCount && viewersCountEl.textContent !== viewersCount) {
+                viewersCountEl.textContent = viewersCount;
+            }
+
+            const nodes = [];
+            if (watchedCount) nodes.push(watchedEl);
+            if (viewersCount) nodes.push(viewersEl);
+
+            if (!nodes.length) {
+                if (box.childElementCount) box.replaceChildren();
+                return;
+            }
+            if (box.childElementCount !== nodes.length || box.firstElementChild !== nodes[0]) {
+                box.replaceChildren(...nodes);
+            }
+        }
+
+        function ensure() {
+            if (!box) {
+                box = document.createElement('span');
+                box.id = STATS_ID;
+            }
+            const host = document.querySelector('.header-info-ctnr .header-right');
+            if (host && box.parentElement !== host) {
+                host.insertBefore(box, host.firstChild);
+            }
+            if (host && !hostSeenAt) hostSeenAt = Date.now();
+            syncNameColor();
+
+            // 首次显示时等“看过”和“房间观众”都准备好，避免一先一后蹦出来；
+            // 未开播没有观众标签、接口异常或标签迟迟不出现时，5 秒后先显示已有的。
+            if (!revealed) {
+                const ready = infoLoaded && (!!viewersCount || live === false);
+                const timeout = hostSeenAt && Date.now() - hostSeenAt > 5000;
+                if (!ready && !timeout) {
+                    if (box.childElementCount) box.replaceChildren();
+                    return;
+                }
+                revealed = true;
+            }
+            render();
+        }
+
+        async function fetchInfo(id) {
+            if (!id || fetching) return;
+            fetching = true;
+            lastFetch = Date.now();
+            const ctrl = new AbortController();
+            const abortTimer = setTimeout(() => ctrl.abort(), 10000);
+            try {
+                const res = await fetch(INFO_API + encodeURIComponent(id), {
+                    credentials: 'include',
+                    cache: 'no-store',
+                    signal: ctrl.signal
+                });
+                const json = await res.json();
+                if (id !== roomId) return;
+                const data = json && json.code === 0 && json.data;
+                if (!data) return;
+                infoLoaded = true;
+
+                const info = data.room_info || {};
+                live = info.live_status === 1;
+
+                const w = data.watched_show;
+                if (w && w.switch !== false && w.num > 0) {
+                    watchedCount = w.text_small || String(w.num);
+                    watchedTitle = w.text_large || (watchedCount + '人看过');
+                } else {
+                    watchedCount = '';
+                    watchedTitle = '';
+                }
+            } catch (e) {
+                // 接口失败时保留上一次的值，下一轮再试
+            } finally {
+                clearTimeout(abortTimer);
+                fetching = false;
+            }
+        }
+
+        function tick() {
+            if (document.hidden) return;
+
+            const id = currentRoomId();
+            if (id !== roomId) {
+                roomId = id;
+                live = null;
+                infoLoaded = false;
+                revealed = false;
+                hostSeenAt = 0;
+                watchedCount = '';
+                watchedTitle = '';
+                viewersCount = '';
+                if (box) box.replaceChildren();
+                lastFetch = 0;
+                if (id) fetchInfo(id);
+            }
+
+            viewersCount = readViewers();
+            ensure();
+
+            if (roomId && !fetching && Date.now() - lastFetch >= REFRESH_MS) {
+                fetchInfo(roomId);
+            }
+        }
+
+        tick();
+        setInterval(tick, 500);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) tick();
+        });
     })();
 
 // ====== 禁止轮播 ======
