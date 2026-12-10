@@ -4,7 +4,7 @@
 // @homepage        https://github.com/QingFengM/Scripts/
 // @author          清风醉梦
 // @namespace       原作者：G-uang
-// @version         3.2.17
+// @version         3.2.20
 // @match           *://live.bilibili.com/*
 // @icon            https://www.bilibili.com/favicon.ico
 // @grant           GM_addStyle
@@ -468,10 +468,24 @@
     .more-setting-panel.non-anchor {
         width: 180px !important;
     }
-    .more-entry {
-        width: 30px !important;
-        height: 30px !important;
-        box-shadow: 0 0 6px #0003 !important;
+    /* 移除更多按钮的底色 */
+    .more-setting .more-entry::before {
+        background: none !important;
+        opacity: 0 !important;
+    }
+    /* 还原更多按钮最初的圆形更多图标（避免加载后被 SymbolEncoder 水印图标覆盖） */
+    .more-setting .more-entry .entry-icon > .icon,
+    .more-setting .more-entry .entry-icon > .symbol-encoder-root {
+        display: none !important;
+    }
+    .more-setting .more-entry .entry-icon::before {
+        content: "\\e68d" !important;
+        font-family: live-room-iconfont !important;
+        font-size: 18px !important;
+        font-style: normal !important;
+        line-height: 1 !important;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
     }
     /* 移除快捷键G关注主播 */
     #popup-shortcut-box,
@@ -566,7 +580,7 @@
         display: inline-flex !important;
         align-items: center !important;
         gap: 12px !important;
-        margin-right: 16px !important;
+        margin-right: 3px !important;
         font-size: 13px !important;
         line-height: 20px !important;
         white-space: nowrap !important;
