@@ -4,7 +4,7 @@
 // @homepage        https://github.com/QingFengM/Scripts/
 // @author          清风醉梦
 // @namespace       原作者：G-uang
-// @version         3.2.20
+// @version         3.2.21
 // @match           *://live.bilibili.com/*
 // @icon            https://www.bilibili.com/favicon.ico
 // @grant           GM_addStyle
@@ -472,6 +472,10 @@
     .more-setting .more-entry::before {
         background: none !important;
         opacity: 0 !important;
+    }
+    /* 移除更多按钮的消费管理 */
+    .menu-item:last-child {
+        display: none !important;
     }
     /* 还原更多按钮最初的圆形更多图标（避免加载后被 SymbolEncoder 水印图标覆盖） */
     .more-setting .more-entry .entry-icon > .icon,
