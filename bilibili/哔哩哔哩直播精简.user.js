@@ -4,7 +4,7 @@
 // @homepage        https://github.com/QingFengM/Scripts/
 // @author          清风醉梦
 // @namespace       原作者：G-uang
-// @version         3.2.21
+// @version         3.2.25
 // @match           *://live.bilibili.com/*
 // @icon            https://www.bilibili.com/favicon.ico
 // @grant           GM_addStyle
@@ -502,6 +502,10 @@
         background-color: #FB7299 !important;
         box-shadow: 0 0 12px #0707075e !important;
     }
+    /* 关注状态确认前隐藏原生“关注”占位按钮，已关注主播不闪现 */
+    html:not(.blc-follow-unfollowed) .follow-ctnr .not-yet-follow {
+        display: none !important;
+    }
     .follow-ctnr.p-relative {
         margin-left: 16px !important;
     }
@@ -576,8 +580,16 @@
     #custom-partition-display {
         text-decoration: none !important;
     }
-    #custom-partition-display:hover {
+    #custom-partition-display .custom-partition-link {
+        color: inherit !important;
+        text-decoration: none !important;
+        cursor: pointer;
+    }
+    #custom-partition-display .custom-partition-link:hover {
         color: #FB7299 !important;
+    }
+    #custom-partition-display .custom-partition-separator {
+        pointer-events: none;
     }
     /* 标题栏右侧数据 */
     #custom-header-stats {
@@ -1126,6 +1138,85 @@
     }
     `);
 
+// ====== 标题栏关注按钮：仅在确认未关注后显示 ======
+// 原生标题栏会先放一个“关注”占位按钮，再异步切到已关注状态，已关注的主播也会看到它一闪而过。
+// CSS 先隐藏占位；这里在页面加载早期查询用户与主播的关注关系，只有确认未关注才放行原生按钮。
+    (function () {
+        'use strict';
+
+        const FOLLOW_API = 'https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByUser?room_id=';
+        const root = document.documentElement;
+        let roomId = '';
+        let seq = 0;
+        let retryTimer = 0;
+
+        function getRoomId() {
+            const m = location.pathname.match(/^\/(?:blanc\/)?(\d+)(?:\/|$)/);
+            return m ? m[1] : '';
+        }
+
+        function clearRetry() {
+            if (retryTimer) clearTimeout(retryTimer);
+            retryTimer = 0;
+        }
+
+        async function checkFollow(id, mySeq, attempt) {
+            let followed = null;
+            const ctrl = new AbortController();
+            const abortTimer = setTimeout(() => ctrl.abort(), 3500);
+            try {
+                const res = await fetch(FOLLOW_API + encodeURIComponent(id) + '&from=0', {
+                    credentials: 'include',
+                    cache: 'no-store',
+                    signal: ctrl.signal
+                });
+                const json = await res.json();
+                if (json && json.code === -101) {
+                    // 未登录账号不可能已关注，保留原生按钮（点击后由站点引导登录）
+                    followed = false;
+                } else if (json && json.code === 0 && json.data && json.data.relation && typeof json.data.relation.is_followed === 'boolean') {
+                    followed = json.data.relation.is_followed;
+                }
+            } catch (e) {
+                // 请求失败时保持隐藏并重试，不把尚未确认的占位误判为未关注
+            } finally {
+                clearTimeout(abortTimer);
+            }
+            if (id !== roomId || mySeq !== seq) return;
+            if (followed === true) {
+                root.classList.remove('blc-follow-unfollowed');
+                return;
+            }
+            if (followed === false) {
+                root.classList.add('blc-follow-unfollowed');
+                return;
+            }
+            // 接口异常或限流：确认前继续隐藏，稍后重试，宁可暂时不显示也不能让已关注主播闪出“关注”
+            clearRetry();
+            if (attempt < 5) {
+                retryTimer = setTimeout(() => {
+                    retryTimer = 0;
+                    if (id === roomId && mySeq === seq) checkFollow(id, mySeq, attempt + 1);
+                }, 1500);
+            }
+        }
+
+        function activate() {
+            const id = getRoomId();
+            if (id === roomId) return;
+            roomId = id;
+            seq++;
+            clearRetry();
+            root.classList.remove('blc-follow-unfollowed');
+            if (id) checkFollow(id, seq, 1);
+        }
+
+        activate();
+        // 同页切换房间号时重新确认；绝大多数情况下页面会整页加载，这里只作兜底
+        setInterval(activate, 1000);
+        window.addEventListener('popstate', activate);
+    })();
+
 // ====== 播放区域宽度取整（消除播放器右侧 1px 黑线） ======
 // 93vw 在多数分辨率下会算出小数宽度，播放器右边缘就会落在半个物理像素上。
 // 视频层覆盖不到最后一个像素时，会露出播放器底层的黑色背景，看起来就是一根细黑线。
@@ -1209,53 +1300,94 @@
         }
 
         function getRoomId() {
-            const m = location.pathname.match(/(?:blanc\/)?(\d{3,})/);
+            const m = location.pathname.match(/^\/(?:blanc\/)?(\d+)(?:\/|$)/);
             return m ? m[1] : '';
         }
 
-        // 标题：优先弹幕区的房间卡片，其次未开播标题，最后网页标题
+        // 标题：优先弹幕区的房间卡片，其次未开播标题；卡片出现前先用房间接口的标题
         function readTitle() {
             const card = document.querySelector('.room-entry-card-title');
             if (card && norm(card.textContent)) return norm(card.textContent);
             const nativeTitle = document.querySelector('.live-title .title-text');
             if (nativeTitle && norm(nativeTitle.textContent)) return norm(nativeTitle.textContent);
-            return norm(document.title.split(' - ')[0]);
+            const info = areaInfoCache.get(getRoomId());
+            if (info && info.title) return info.title;
+            const pageTitle = norm(document.title);
+            // 页面标题尚未初始化时只是站点默认标题，不能当作直播间标题显示
+            if (!pageTitle || pageTitle === '哔哩哔哩直播，二次元弹幕直播平台') return '';
+            return norm(pageTitle.split(' - ')[0]);
         }
 
-        // 分区：弹幕区的房间卡片（形如“单机游戏 · 新游推荐”）
+        // 分区：弹幕区的房间卡片（形如“单机游戏 · 主机游戏”）
+        // 拆成父分区与子分区，分别作为两个独立的链接显示
         function readArea() {
             const card = document.querySelector('.room-entry-card-area');
-            return card ? norm(card.textContent) : '';
+            const text = norm(card && card.textContent);
+            if (text) {
+                const match = text.match(/^([^·]+?)\s*·\s*(.+)$/);
+                if (match) {
+                    return { parent: norm(match[1]), child: norm(match[2]) };
+                }
+                return { parent: text, child: '' };
+            }
+            // 房间卡片尚未出现时，先用房间接口返回的父分区与子分区
+            const info = areaInfoCache.get(getRoomId());
+            if (info && info.parent) return { parent: info.parent, child: info.child };
+            return null;
         }
 
         // 分区链接：用接口拿到 parentAreaId / areaId，缓存避免重复请求
-        const areaHrefCache = new Map();
-        const areaHrefPending = new Map();
+        // 父分区链接固定 areaId=0；子分区链接使用房间实际的 area_id。
+        const areaInfoCache = new Map();
+        const areaInfoPending = new Map();
 
-        function applyAreaHref(link, roomId) {
-            if (!roomId) return;
-            const cached = areaHrefCache.get(roomId);
-            if (cached) {
-                link.href = cached;
-                return;
-            }
-            let pending = areaHrefPending.get(roomId);
+        function areaHref(parentId, areaId) {
+            return AREA_PAGE + '?parentAreaId=' + parentId + '&areaId=' + areaId;
+        }
+
+        function loadAreaInfo(roomId) {
+            if (!roomId) return Promise.resolve(null);
+            const cached = areaInfoCache.get(roomId);
+            if (cached) return Promise.resolve(cached);
+            let pending = areaInfoPending.get(roomId);
             if (!pending) {
                 pending = fetch('https://api.live.bilibili.com/room/v1/Room/get_info?room_id=' + encodeURIComponent(roomId), { credentials: 'include' })
                     .then((res) => res.json())
                     .then((json) => {
                         const data = json && json.code === 0 && json.data;
-                        if (!data || !data.area_id) return '';
-                        const href = AREA_PAGE + '?parentAreaId=' + data.parent_area_id + '&areaId=' + data.area_id;
-                        areaHrefCache.set(roomId, href);
-                        return href;
+                        if (!data || data.parent_area_id == null || data.area_id == null) return null;
+                        const info = {
+                            parentId: data.parent_area_id,
+                            areaId: data.area_id,
+                            title: norm(data.title || ''),
+                            parent: norm(data.parent_area_name || ''),
+                            child: data.area_id && String(data.area_id) !== '0' ? norm(data.area_name || '') : '',
+                        };
+                        areaInfoCache.set(roomId, info);
+                        return info;
                     })
-                    .catch(() => '')
-                    .finally(() => areaHrefPending.delete(roomId));
-                areaHrefPending.set(roomId, pending);
+                    .catch(() => null)
+                    .finally(() => areaInfoPending.delete(roomId));
+                areaInfoPending.set(roomId, pending);
             }
-            pending.then((href) => {
-                if (href && link.getAttribute('data-room') === roomId) link.href = href;
+            return pending;
+        }
+
+        function applyAreaHrefs(partEl, roomId) {
+            if (!roomId) return;
+            loadAreaInfo(roomId).then((info) => {
+                if (partEl.getAttribute('data-room') !== roomId) return;
+                if (!info) {
+                    // 接口失败时不锁定房间号，下一次 ensure 自动重试
+                    partEl.removeAttribute('data-room');
+                    return;
+                }
+                const parentLink = partEl.querySelector('.custom-partition-parent');
+                const childLink = partEl.querySelector('.custom-partition-child');
+                if (parentLink) parentLink.href = areaHref(info.parentId, 0);
+                if (childLink && info.areaId !== 0 && info.areaId !== '0') {
+                    childLink.href = areaHref(info.parentId, info.areaId);
+                }
             });
         }
 
@@ -1277,10 +1409,28 @@
                 titleEl.id = TITLE_ID;
                 box.appendChild(titleEl);
 
-                const partEl = document.createElement('a');
+                const partEl = document.createElement('span');
                 partEl.id = PARTITION_ID;
-                partEl.target = '_blank';
-                partEl.rel = 'noopener noreferrer';
+
+                const parentLink = document.createElement('a');
+                parentLink.id = 'custom-partition-parent';
+                parentLink.className = 'custom-partition-link custom-partition-parent';
+                parentLink.target = '_blank';
+                parentLink.rel = 'noopener noreferrer';
+                partEl.appendChild(parentLink);
+
+                const separatorEl = document.createElement('span');
+                separatorEl.id = 'custom-partition-separator';
+                separatorEl.className = 'custom-partition-separator';
+                partEl.appendChild(separatorEl);
+
+                const childLink = document.createElement('a');
+                childLink.id = 'custom-partition-child';
+                childLink.className = 'custom-partition-link custom-partition-child';
+                childLink.target = '_blank';
+                childLink.rel = 'noopener noreferrer';
+                partEl.appendChild(childLink);
+
                 box.appendChild(partEl);
             }
 
@@ -1310,6 +1460,9 @@
 
             const titleEl = box.querySelector('#' + TITLE_ID);
             const partEl = box.querySelector('#' + PARTITION_ID);
+            const parentLink = box.querySelector('.custom-partition-parent');
+            const childLink = box.querySelector('.custom-partition-child');
+            const separatorEl = box.querySelector('.custom-partition-separator');
             titleEl.style.color = textColor;
             partEl.style.color = textColor;
 
@@ -1317,38 +1470,98 @@
             if (title && titleEl.textContent !== title) titleEl.textContent = title;
 
             const area = readArea();
-            if (area) {
-                if (partEl.textContent !== area) partEl.textContent = area;
-                if (partEl.style.display !== '') partEl.style.display = '';
+            if (area && area.parent) {
+                if (partEl.style.getPropertyValue('display') === 'none') {
+                    partEl.style.removeProperty('display');
+                }
+                if (parentLink.textContent !== area.parent) parentLink.textContent = area.parent;
+                if (area.child) {
+                    if (childLink.textContent !== area.child) childLink.textContent = area.child;
+                    separatorEl.textContent = ' · ';
+                    childLink.style.display = '';
+                    separatorEl.style.display = '';
+                } else {
+                    childLink.style.display = 'none';
+                    separatorEl.style.display = 'none';
+                    childLink.removeAttribute('href');
+                }
                 const roomId = getRoomId();
                 if (partEl.getAttribute('data-room') !== roomId) {
+                    parentLink.removeAttribute('href');
+                    childLink.removeAttribute('href');
                     partEl.setAttribute('data-room', roomId);
-                    partEl.removeAttribute('href');
-                    applyAreaHref(partEl, roomId);
+                    applyAreaHrefs(partEl, roomId);
                 }
-            } else if (partEl.style.display !== 'none') {
-                partEl.style.display = 'none';
+            } else if (partEl.style.getPropertyValue('display') !== 'none') {
+                partEl.style.setProperty('display', 'none', 'important');
+            }
+
+            if (titleEl.textContent && parentLink.textContent && partEl.style.getPropertyValue('display') !== 'none') {
+                settled = true;
             }
         }
 
         let timer = null;
+        let fastFrame = 0;
+        let trackedRoom = '';
+        let fastUntil = 0;
+        let settled = false;
+
+        // 进入新房间时立刻预取标题、分区，供标题栏第一帧使用
+        function primeRoom() {
+            const roomId = getRoomId();
+            if (roomId !== trackedRoom) {
+                trackedRoom = roomId;
+                settled = false;
+                fastUntil = Date.now() + 8000;
+                if (roomId) {
+                    loadAreaInfo(roomId).then(() => {
+                        if (getRoomId() === roomId) {
+                            ensure();
+                            wakeFast();
+                        }
+                    });
+                }
+            }
+            return roomId;
+        }
+
+        function fastTick() {
+            fastFrame = 0;
+            if (document.hidden) return;
+            const roomId = primeRoom();
+            ensure();
+            if (!settled && roomId && Date.now() < fastUntil) {
+                fastFrame = requestAnimationFrame(fastTick);
+            }
+        }
+
+        function wakeFast() {
+            if (!trackedRoom || document.hidden || settled || fastFrame || Date.now() >= fastUntil) return;
+            fastFrame = requestAnimationFrame(fastTick);
+        }
 
         function tick() {
             if (document.hidden) return;
+            primeRoom();
             ensure();
+            wakeFast();
         }
 
         function start() {
+            primeRoom();
             ensure();
+            wakeFast();
             if (!timer) timer = setInterval(tick, 1000);
-            document.addEventListener('visibilitychange', tick);
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden) return;
+                // 后台加载时浏览器会暂停动画帧，切回前台后重新给首屏一次即时对齐的机会
+                if (!settled) fastUntil = Date.now() + 8000;
+                tick();
+            });
         }
 
-        if (document.readyState === 'complete') {
-            start();
-        } else {
-            window.addEventListener('load', start);
-        }
+        start();
     })();
 
 // ====== 标题栏右侧数据 ======
@@ -1390,7 +1603,7 @@
         let viewersCount = '';  // “867” / “1万+”
 
         function currentRoomId() {
-            const m = location.pathname.match(/(?:blanc\/)?(\d{3,})/);
+            const m = location.pathname.match(/^\/(?:blanc\/)?(\d+)(?:\/|$)/);
             return m ? m[1] : '';
         }
 
