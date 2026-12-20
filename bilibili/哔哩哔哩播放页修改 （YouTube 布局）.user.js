@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         哔哩哔哩播放页修改 （YouTube 布局）
 // @namespace    http://tampermonkey.net/
-// @version      0.6.56
+// @version      0.6.57
 // @description  大肥鱼吃掉了3亿tok
 // @author       deepseek
 // @icon         https://www.bilibili.com/favicon.ico
@@ -181,6 +181,12 @@
         flex: 0 0 auto !important;
         background: #000 !important;
         border-radius: 12px !important;
+    }
+    /* 全屏时恢复 B 站原生的伸缩方式：视频区按可用高度收缩并居中，
+       由 object-fit: contain 等比显示，避免 4:3、竖屏等非 16:9 视频被按宽度撑大后裁切。 */
+    .bpx-player-container:fullscreen .bpx-player-video-area,
+    .bpx-player-container[data-screen="full"] .bpx-player-video-area {
+        flex: 1 1 0% !important;
     }
     /* 普通模式由 CSS 直接维持精确 16:9，避免脚本反复改高度造成尺寸跳动 */
     html.yt-normal #playerWrap {
@@ -1309,7 +1315,8 @@
         border-radius: 8px !important;
     }
     /* 合集当前集播放指示条由蓝色改为粉色 */
-    .simple-base-item .title .playing-gif {
+    .simple-base-item .title .playing-gif,
+    .normal-base-item .info .title .playing-gif {
         filter: sepia(0.42) hue-rotate(-202deg) saturate(2.55) brightness(1.28) !important;
     }
     .recommend-list-v1 {
