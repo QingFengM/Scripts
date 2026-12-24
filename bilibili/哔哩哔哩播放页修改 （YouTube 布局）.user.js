@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         哔哩哔哩播放页修改 （YouTube 布局）
 // @namespace    http://tampermonkey.net/
-// @version      0.6.57
+// @version      0.6.59
 // @description  大肥鱼吃掉了3亿tok
 // @author       deepseek
 // @icon         https://www.bilibili.com/favicon.ico
@@ -168,19 +168,20 @@
     .bpx-player-container {
         width: 100% !important;
         border-radius: 12px !important;
-        box-shadow: none !important;
         overflow: hidden !important;
+        box-shadow: 0 0 12px #0003 !important;
     }
     .bpx-player-primary-area {
         display: flex !important;
         flex-direction: column !important;
         height: 100% !important;
     }
+    /* 遮罩层隔离圆角裁剪，避免黑底在抗锯齿边缘与阴影叠加成细黑线；*/
     .bpx-player-video-area {
         width: 100% !important;
         flex: 0 0 auto !important;
         background: #000 !important;
-        border-radius: 12px !important;
+        -webkit-mask-image: -webkit-radial-gradient(white, black) !important;
     }
     /* 全屏时恢复 B 站原生的伸缩方式：视频区按可用高度收缩并居中，
        由 object-fit: contain 等比显示，避免 4:3、竖屏等非 16:9 视频被按宽度撑大后裁切。 */
@@ -232,6 +233,7 @@
     .bpx-player-container:fullscreen,
     .bpx-player-rich-pip-stage .bpx-player-video-area {
         border-radius: 0 !important;
+        -webkit-mask-image: none !important;
     }
 
     /* 弹幕发送条：并入播放器控制栏，控制栏显示时出现（与全屏完全一致） */
