@@ -465,8 +465,19 @@
     .panel-head-title {
         display: none !important;
     }
+    .more-setting-panel {
+        padding: 12px !important;
+    }
     .more-setting-panel.non-anchor {
         width: 180px !important;
+    }
+    .panel-head {
+        margin-bottom: 0 !important;
+        padding-bottom: 0 !important;
+        border-bottom: none !important;
+    }
+    .menu-item {
+        height: 34px !important;
     }
     /* 移除更多按钮的底色 */
     .more-setting .more-entry::before {
